@@ -1,0 +1,8 @@
+# Security headers for Netlify (other hosts: set the same headers in their settings, see docs/DEPLOYMENT.md).
+# Replace YOUR-BACKEND-URL with your deployed API address before deploying.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: geolocation=(), microphone=(), camera=()
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://YOUR-BACKEND-URL; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

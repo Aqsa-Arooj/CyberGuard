@@ -1,0 +1,73 @@
+// Threat Library: short, defensive descriptions.
+export const threats = [
+  {
+    name: "Phishing",
+    category: "Social Engineering",
+    what: "Fake emails or messages that trick you into giving information or clicking harmful links.",
+    spot: "Urgent tone, mismatched sender address, generic greeting, links that go somewhere unexpected.",
+    defend: "Do not click. Go to the official site yourself. Report the message.",
+  },
+  {
+    name: "Smishing and Vishing",
+    category: "Social Engineering",
+    what: "Phishing by text message (smishing) or phone call (vishing).",
+    spot: "Unexpected delivery or bank alerts, requests for codes, callers who pressure you.",
+    defend: "Hang up and call the official number. Never share one-time codes.",
+  },
+  {
+    name: "Ransomware",
+    category: "Malware",
+    what: "Malware that encrypts your files and demands payment.",
+    spot: "Files you cannot open, a ransom note on screen, odd file extensions.",
+    defend: "Keep tested offline backups, install updates, be careful with attachments.",
+  },
+  {
+    name: "Trojan",
+    category: "Malware",
+    what: "Harmful software disguised as something useful, such as a free tool or game.",
+    spot: "Software from unofficial sources, installers that ask for unusual permissions.",
+    defend: "Download only from official sources and check file hashes when they are provided.",
+  },
+  {
+    name: "Credential Stuffing",
+    category: "Authentication",
+    what: "Attackers try passwords leaked from one site on many other sites.",
+    spot: "Login alerts you did not trigger, accounts locked after many attempts.",
+    defend: "Use a unique password for every account and turn on MFA.",
+  },
+  {
+    name: "Man-in-the-Middle",
+    category: "Network",
+    what: "An attacker secretly sits between you and a service to read or change traffic.",
+    spot: "Browser certificate warnings, unknown public Wi-Fi networks.",
+    defend: "Use HTTPS, never ignore certificate warnings, avoid sensitive actions on public Wi-Fi.",
+  },
+  {
+    name: "SQL Injection",
+    category: "Web",
+    what: "Attacker input is treated as part of a database command.",
+    spot: "Applications that build database queries by joining text together.",
+    defend: "Use parameterized queries and validate all input.",
+  },
+  {
+    name: "Cross-Site Scripting (XSS)",
+    category: "Web",
+    what: "Attacker script runs in another user's browser through a vulnerable page.",
+    spot: "User input shown on a page without encoding.",
+    defend: "Encode output, validate input and use a Content Security Policy.",
+  },
+  {
+    name: "Denial of Service (DoS/DDoS)",
+    category: "Network",
+    what: "A service is flooded with traffic so real users cannot reach it.",
+    spot: "A site becoming very slow or unreachable with unusual traffic.",
+    defend: "Rate limiting, traffic filtering and using a protection service.",
+  },
+  {
+    name: "Insider Threat",
+    category: "Organization",
+    what: "A person with legitimate access misuses it, on purpose or by mistake.",
+    spot: "Unusual data access or downloads, accounts with more access than needed.",
+    defend: "Least privilege, access reviews, logging and security training.",
+  },
+];
