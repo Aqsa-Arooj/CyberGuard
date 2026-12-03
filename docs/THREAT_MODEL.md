@@ -44,15 +44,18 @@ analysis results (a wrong "Low" could mislead someone).
   API4 resource consumption (limits), API7 SSRF (none), API9 inventory (OpenAPI, hidden in production).
 
 ## 4. Remaining risks (not solved)
-1. **The FastAPI HTTP layer has not been executed yet in the development sandbox** (no package install possible). Endpoint tests exist (`backend/tests/test_api.py`) and must be run.
+1. **The FastAPI HTTP layer has not been executed yet in the development sandbox** (no package install possible), nor has the fixed backend been redeployed on Vercel. Endpoint tests exist (`backend/tests/test_api.py`) and must be run.
 2. **The token is a bearer secret in localStorage.** Any XSS, browser extension or shared computer can read it. It is not an account: no recovery, no revocation except "Delete all my data".
 3. **The server operator can see every URL sent for analysis** (even if not stored), and the IP address of requests in infrastructure logs.
 4. **Rate limiting is per-process and in memory.** It resets on restart, is not shared across instances, and depends on the correct client IP. Behind a proxy it must be started with `--proxy-headers` and a trusted forwarded-IP setting, otherwise all users look like one IP. A distributed attack is not stopped.
-5. **URL analysis is heuristic.** It can miss attacks (new domains, brands not in the list, compromised legitimate sites) and flag legitimate ones. It uses no reputation data. A Low result does not mean safe. Shorteners cannot be expanded.
+5. **URL analysis is heuristic.** It reads the text only (no DNS, no visit). It understands browser-style IP forms (octal, hex, decimal, short) and flags private/local addresses and local host names, but it cannot know what a normal-looking domain resolves to (for example a public name that points at 127.0.0.1). Brand checks use a short built-in list, regional endings such as `.de` are not judged, and ownership cannot be verified, so results say "Unverified brand-like domain". It can miss attacks (new domains, brands not in the list, compromised legitimate sites) and flag legitimate ones. It uses no reputation data. A Low result does not mean safe. Shorteners cannot be expanded.
 6. **A hash proves "same as the hash I have", not "trustworthy".** If the hash comes from the same untrusted place as the file, an attacker can change both.
 7. **Local data can be edited by its owner**, so reports are a learning summary, not tamper-proof evidence.
 8. **Dependencies have not been scanned** (`npm audit`, `pip-audit` need network access) and versions are ranges without a lockfile yet.
-9. **Frontend security headers depend on the host.** `public/_headers` works on Netlify only; GitHub Pages cannot set headers.
-10. **SQLite on free hosting** may lose data when the instance restarts. There are no backups.
+9. **Frontend security headers depend on the host.** `public/_headers` works on Netlify only; Vercel uses `vercel.json` (its CSP names the backend origin, which must be updated if that domain changes); GitHub Pages cannot set headers. The CSP keeps `style-src 'unsafe-inline'`.
+10. **SQLite on free hosting** may lose data when the instance restarts. On Vercel the file is in `/tmp`, which is temporary and per instance. There are no backups.
 11. **Not tested:** real mobile devices, browsers other than Chromium, screen readers, load/stress behaviour. No fuzzing, no penetration test.
 12. **No central monitoring or alerting.**
+13. **Password score is an estimate** based on length, character variety and simple patterns. It cannot know breach lists or an attacker's real tools, and it is not a guarantee. Passwords stay in the browser and only the score and label may be saved.
+14. **File hashing is limited to 50 MB** because the whole file is read into memory (Web Crypto has no streaming). The limit protects phones; it is not a security boundary.
+15. **Deleting server history needs the server.** "Delete all my data" always removes the browser copy; the server copy is removed only if the server confirms. On failure the page says so and the server copy may remain until a retry.

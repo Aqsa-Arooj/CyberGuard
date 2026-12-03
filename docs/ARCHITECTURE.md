@@ -56,7 +56,7 @@ needed (URL analysis) or where the user opts in (history copy).
 | `schemas.py` | Request/response models (unknown fields refused, size limits) |
 | `repository.py` | All SQL (parameterized), history caps, deletion |
 | `database.py` | SQLite schema with CHECK constraints and foreign keys |
-| `services/url_analyzer.py` | The 14 text-only URL checks and risk scoring |
+| `services/url_analyzer.py` | The 15 text-only URL checks and risk scoring |
 | `routers/` | Thin HTTP layer: `health.py`, `urls.py`, `history.py` |
 
 ### Request path

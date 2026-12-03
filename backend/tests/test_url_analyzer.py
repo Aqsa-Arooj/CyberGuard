@@ -79,7 +79,7 @@ def test_ip_with_http_is_high():
 
 
 def test_private_ip_is_mentioned():
-    assert "private" in check("http://10.0.0.5/", "Domain name (not an IP address)")["detail"]
+    assert "private" in check("http://10.0.0.5/", "Not a local or private address")["detail"]
 
 
 @pytest.mark.parametrize("url", ["https://bit.ly/abc123", "http://tinyurl.com/x", "https://t.co/abc"])
@@ -184,3 +184,118 @@ def test_html_in_url_is_treated_as_plain_text():
     r = analyze_url("https://example.com/<script>alert(1)</script>")
     assert r["risk"] in ("Low", "Medium", "High")  # analyzed like any text, nothing executed
     assert isinstance(r["display_url"], str)
+
+
+# ---- alternative IP formats, local addresses (browser-style parsing) -------------------
+
+LOOPBACK_FORMS = [
+    "https://127.0.0.1", "https://0177.0.0.1", "https://0x7f.0.0.1", "https://2130706433",
+    "https://0x7f000001", "https://127.1", "https://017700000001", "https://[::1]/",
+    "https://[::ffff:127.0.0.1]/", "https://0.0.0.0/",
+]
+
+
+@pytest.mark.parametrize("url", LOOPBACK_FORMS)
+def test_every_loopback_form_is_high_and_local(url):
+    assert not check(url, "Domain name (not an IP address)")["passed"]
+    assert not check(url, "Not a local or private address")["passed"]
+    assert risk(url) == "High"
+
+
+@pytest.mark.parametrize("url", ["https://0177.0.0.1", "https://0x7f.0.0.1", "https://2130706433", "https://127.1"])
+def test_disguised_forms_explain_the_real_address(url):
+    detail = check(url, "Domain name (not an IP address)")["detail"]
+    assert "disguised" in detail and "127.0.0.1" in detail
+
+
+def test_plain_ip_is_not_called_disguised():
+    assert "disguised" not in check("https://127.0.0.1", "Domain name (not an IP address)")["detail"]
+
+
+@pytest.mark.parametrize("url", [
+    "http://192.168.1.1/login", "https://10.0.0.5", "https://172.16.0.1", "https://169.254.1.1",
+    "https://0300.0250.0.1",  # octal for 192.168.0.1
+    "https://3232235777",     # decimal for 192.168.1.1
+])
+def test_private_addresses_are_never_safe_domains(url):
+    assert not check(url, "Not a local or private address")["passed"]
+    assert risk(url) in ("Medium", "High")
+
+
+def test_public_ip_is_flagged_as_ip_but_not_as_local():
+    assert not check("https://8.8.8.8", "Domain name (not an IP address)")["passed"]
+    assert check("https://8.8.8.8", "Not a local or private address")["passed"]
+    assert risk("https://8.8.8.8") != "Low"
+
+
+@pytest.mark.parametrize("url", [
+    "https://localhost", "https://LOCALHOST", "https://localhost.", "https://localhost:8443/admin",
+    "https://app.localhost", "https://printer.local", "https://nas.lan", "https://router",
+    "https://db.internal", "https://127.0.0.1.nip.io",
+])
+def test_local_host_names_are_warned_about(url):
+    assert not check(url, "Not a local or private address")["passed"]
+    assert risk(url) != "Low"
+
+
+def test_ordinary_domains_are_not_called_local():
+    for url in ["https://example.com", "https://www.example.co.uk", "https://evil.example", "https://123.example.com"]:
+        assert check(url, "Not a local or private address")["passed"]
+        assert check(url, "Domain name (not an IP address)")["passed"]
+
+
+@pytest.mark.parametrize("url", ["https://1.2.3.4.5", "https://999.1.1.1", "https://256.0.0.1", "https://08.0.0.1",
+                                 "https://0xzz.1", "https://4294967296"])
+def test_malformed_numeric_hosts_are_rejected_not_crashing(url):
+    with pytest.raises(UrlAnalysisError):
+        analyze_url(url)
+
+
+def test_low_is_never_the_result_for_a_numeric_or_local_address():
+    for url in LOOPBACK_FORMS + ["https://localhost", "https://8.8.8.8", "https://router"]:
+        assert risk(url) != "Low"
+
+
+# ---- brand impersonation -----------------------------------------------------------------
+
+def test_exact_brand_on_unverified_ending_is_flagged_with_careful_wording():
+    c = check("https://paypal.xyz", "No brand impersonation")
+    assert not c["passed"] and "Unverified brand-like domain" in c["detail"]
+    assert "paypal.com" in c["detail"]  # points to the known site
+    assert risk("https://paypal.xyz") in ("Medium", "High")
+
+
+@pytest.mark.parametrize("url", ["https://paypal.net", "https://google.example", "https://apple.xyz"])
+def test_exact_brand_name_on_other_endings_is_not_silently_trusted(url):
+    assert not check(url, "No brand impersonation")["passed"]
+    assert risk(url) != "Low"
+
+
+@pytest.mark.parametrize("url", ["https://paypa1-login.example", "https://secure-paypal-example.com"])
+def test_lookalike_and_embedded_brand_are_high(url):
+    c = check(url, "No brand impersonation")
+    assert not c["passed"] and "Unverified brand-like domain" in c["detail"]
+    assert risk(url) == "High"
+
+
+def test_brand_in_userinfo_is_high_and_judged_by_the_real_host():
+    r = analyze_url("https://paypal.com@evil.example")
+    assert r["risk"] == "High"
+    at = next(c for c in r["checks"] if c["name"] == "No hidden '@' trick")
+    assert not at["passed"] and "evil.example" in at["detail"]
+    assert "paypal.com" not in r["display_url"]
+
+
+@pytest.mark.parametrize("url", [
+    "https://paypal.com", "https://www.paypal.com/signin", "https://www.google.de/", "https://www.amazon.co.uk/",
+    "https://www.amazon.de", "https://www.apple.com.cn/", "https://www.google.co.jp/", "https://example.com",
+    "https://appleseed-farm.example", "https://pineapple.com",
+])
+def test_legitimate_sites_are_not_false_positives(url):
+    assert check(url, "No brand impersonation")["passed"]
+    assert risk(url) == "Low"
+
+
+def test_regional_and_official_domains_are_low():
+    for url in ["https://paypal.com", "https://www.google.de/", "https://www.amazon.co.uk/"]:
+        assert analyze_url(url)["score"] == 0

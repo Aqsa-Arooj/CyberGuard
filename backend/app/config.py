@@ -11,6 +11,11 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 
+# Serverless hosts (Vercel) have a read-only code directory; only /tmp is writable, and it is NOT
+# persistent: it is wiped when the instance is recycled or the app is redeployed.
+SERVERLESS_DATABASE_PATH = "/tmp/cyberguard.db"  # noqa: S108  (intentional: the only writable place on Vercel)
+
+
 class ConfigError(ValueError):
     """Raised when a setting is missing or unsafe."""
 
@@ -78,6 +83,11 @@ def load_settings(environ=None) -> Settings:
     for origin in origins:
         if not origin.startswith(("http://", "https://")):
             raise ConfigError(f"CORS origin '{origin}' must start with http:// or https://")
+    if env == "production" and not (origins_raw or "").strip():
+        raise ConfigError(
+            "In production, set CORS_ORIGINS to your frontend's exact https:// address "
+            "(for example https://your-frontend.vercel.app). The local development defaults are not used."
+        )
     if env == "production" and any(o.startswith("http://") and "localhost" not in o for o in origins):
         raise ConfigError("In production, CORS origins must use https://")
 
@@ -85,9 +95,14 @@ def load_settings(environ=None) -> Settings:
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
         raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR.")
 
+    database_path = (environ.get("DATABASE_PATH") or "").strip()
+    if not database_path:
+        # Local development keeps the default. On Vercel (which sets VERCEL) the default would be read-only.
+        database_path = SERVERLESS_DATABASE_PATH if environ.get("VERCEL") else Settings.database_path
+
     return Settings(
         env=env,
-        database_path=environ.get("DATABASE_PATH") or Settings.database_path,
+        database_path=database_path,
         cors_origins=origins,
         rate_limit_requests=_int(environ, "RATE_LIMIT_REQUESTS", 60, 1, 10_000),
         rate_limit_window_seconds=_int(environ, "RATE_LIMIT_WINDOW_SECONDS", 60, 1, 3600),

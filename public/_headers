@@ -1,4 +1,5 @@
-# Security headers for Netlify (other hosts: set the same headers in their settings, see docs/DEPLOYMENT.md).
+# Security headers for NETLIFY ONLY. Vercel ignores this file and uses vercel.json in the project root.
+# (Other hosts: set the same headers in their settings, see docs/DEPLOYMENT.md).
 # Replace YOUR-BACKEND-URL with your deployed API address before deploying.
 /*
   X-Content-Type-Options: nosniff

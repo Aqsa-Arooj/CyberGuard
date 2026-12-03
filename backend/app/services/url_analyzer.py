@@ -54,6 +54,20 @@ TWO_PART_SUFFIXES = {
 
 _LEET = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 
+# Endings that big brands really use for regional sites (google.de, amazon.co.uk). A brand name on one
+# of these is NOT flagged, because this tool cannot verify ownership. Any other ending is "unverified".
+BRAND_REGIONAL_ENDINGS = {
+    "de", "fr", "it", "es", "nl", "se", "ch", "at", "be", "pl", "ie", "ca", "jp", "kr", "in", "au", "br",
+    "mx", "cn", "uk", "co.uk", "co.jp", "co.in", "com.au", "com.br", "com.cn", "com.mx", "co.nz",
+    "co.za", "com.tr", "com.sg", "com.hk",
+}
+
+# Names that refer to the local machine or a private network (host names are lower-cased first).
+LOCAL_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback", "broadcasthost"}
+LOCAL_SUFFIXES = (".localhost", ".local", ".localdomain", ".internal", ".lan", ".home.arpa", ".intranet", ".corp")
+# Public wildcard-DNS services: "127.0.0.1.nip.io" is an ordinary-looking name that points to any IP.
+WILDCARD_DNS = {"nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me", "traefik.me"}
+
 
 def _registrable(host: str) -> tuple[str, int]:
     """Return (registered domain, number of subdomain labels). Approximate, no full suffix list."""
@@ -98,6 +112,10 @@ def _parse(raw) -> dict:
     has_empty_label = ":" not in host and any(not label for label in host.split("."))
     if len(host) > 253 or has_empty_label:
         raise UrlAnalysisError("The host name is not valid.")
+    try:
+        _ip_kind(host.lower())
+    except ValueError as exc:  # ends in a number but is not a valid IPv4 address (e.g. 1.2.3.4.5, 999.1.1.1)
+        raise UrlAnalysisError("The host name looks like an IP address but is not valid.") from exc
 
     return {
         "scheme": parts.scheme.lower(),
@@ -116,32 +134,118 @@ def _check(name: str, ok: bool, ok_text: str, bad_text: str, points: int) -> dic
     return {"name": name, "passed": ok, "detail": ok_text if ok else bad_text, "points": 0 if ok else points}
 
 
+_DEC = re.compile(r"[1-9][0-9]*|0")
+_HEX = re.compile(r"0x[0-9a-f]*")
+_OCT = re.compile(r"0[0-7]+")
+
+
+def _ipv4_part(label: str):
+    """One part of an address the way browsers read it: 0x.. hex, leading 0 octal, otherwise decimal."""
+    if _HEX.fullmatch(label):
+        return int(label[2:] or "0", 16)
+    if _OCT.fullmatch(label):
+        return int(label, 8)
+    if _DEC.fullmatch(label):
+        return int(label)
+    return None
+
+
+def _browser_ipv4(host: str):
+    """Return the IPv4 address a browser would connect to for this host text, or None if it is not a
+    number-style host. Pure arithmetic on the text: no DNS lookup. Raises ValueError for a host that
+    ends in a number but is not a valid address (browsers refuse those too)."""
+    labels = host.split(".")
+    last = labels[-1]
+    if not (last.isdigit() or _HEX.fullmatch(last)):
+        return None  # ends in a normal word, so it is an ordinary host name
+    if len(labels) > 4:
+        raise ValueError("too many parts")
+    values = [_ipv4_part(label) for label in labels]
+    if any(v is None for v in values):
+        raise ValueError("bad digit")
+    *head, tail = values
+    if any(v > 255 for v in head) or tail >= 256 ** (5 - len(labels)):
+        raise ValueError("part out of range")
+    number = tail
+    for i, v in enumerate(head):
+        number += v << (8 * (3 - i))
+    return ipaddress.IPv4Address(number)
+
+
 def _ip_kind(host: str):
-    try:
-        ip = ipaddress.ip_address(host)
-        return "ip", ip
-    except ValueError:
-        pass
-    if re.fullmatch(r"\d{6,10}", host) or re.fullmatch(r"0x[0-9a-f]+", host):
-        return "numeric", None  # e.g. http://2130706433/ is another way to write 127.0.0.1
-    return None, None
+    """Return (kind, ip). kind is None (a name), "ip" (plain IP) or "numeric" (an IPv4 written in a
+    disguised form such as 2130706433, 0x7f.0.0.1 or 0177.0.0.1, which browsers treat as 127.0.0.1)."""
+    if ":" in host:
+        try:
+            return "ip", ipaddress.IPv6Address(host)
+        except ValueError:
+            return None, None
+    ip = _browser_ipv4(host)
+    if ip is None:
+        return None, None
+    return ("ip" if str(ip) == host else "numeric"), ip
 
 
-def _brand_problem(host: str, registered: str) -> str | None:
+def _address_scope(ip) -> str | None:
+    """Describe a non-public address (None if it is an ordinary public one)."""
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return "loopback (your own device)"
+    if ip.is_unspecified:
+        return "unspecified (0.0.0.0 style, refers to this device)"
+    if ip.is_link_local:
+        return "link-local"
+    if ip.is_multicast:
+        return "multicast"
+    if ip.is_private:
+        return "private network"
+    if not ip.is_global:
+        return "reserved or non-public"
+    return None
+
+
+def _local_hostname_reason(host: str, registered: str) -> str | None:
+    if host in LOCAL_HOSTNAMES or host.endswith(".localhost"):
+        return "localhost refers to your own device"
+    if host.endswith(LOCAL_SUFFIXES):
+        return "this ending is used for local or private networks"
+    if "." not in host:
+        return "a single-word host name only works inside a local network"
+    if registered in WILDCARD_DNS:
+        return f"{registered} is a wildcard DNS service that can point any name at any IP address, including local ones"
+    return None
+
+
+def _brand_home(brand: str) -> str | None:
+    return next((d for d in sorted(OFFICIAL_DOMAINS) if d.split(".")[0] == brand), None)
+
+
+def _brand_problem(host: str, registered: str) -> tuple[str, int] | None:
+    """Return (message, points) when the host uses a brand name without being that brand's known domain.
+    Wording stays careful: this tool cannot verify who owns a domain."""
     if registered in OFFICIAL_DOMAINS:
         return None
-    reg_label = registered.split(".")[0]
+    reg_label, _, ending = registered.partition(".")
     tokens = [t for t in re.split(r"[-.]", host) if t]
     for brand in BRANDS:
+        home = _brand_home(brand)
+        home_text = f" (the brand's known site is {home})" if home else ""
         if reg_label == brand:
-            continue  # exact brand name on another ending (google.de): cannot tell, so not flagged
+            if ending in BRAND_REGIONAL_ENDINGS:
+                continue  # google.de, amazon.co.uk: a regional ending brands really use
+            return (f"Unverified brand-like domain: {registered} is exactly the name '{brand}' on an ending the "
+                    f"brand is not known to use{home_text}. Check the address carefully before trusting it.", 25)
         for token in tokens:
             if token == brand:
-                return f"'{brand}' appears in the address, but the real website is {registered}."
-            if token != brand and token.translate(_LEET) == brand:
-                return f"'{token}' imitates '{brand}' by swapping characters."
-            if len(brand) >= 6 and brand in token and token != brand:
-                return f"The address mixes in the brand name '{brand}', but the real website is {registered}."
+                return (f"Unverified brand-like domain: '{brand}' appears in the address, but the site is "
+                        f"{registered}{home_text}.", 45)
+            if token.translate(_LEET) == brand:
+                return (f"Unverified brand-like domain: '{token}' imitates '{brand}' by swapping characters; "
+                        f"the site is {registered}{home_text}.", 45)
+            if len(brand) >= 6 and brand in token:
+                return (f"Unverified brand-like domain: the address mixes in the brand name '{brand}', but the "
+                        f"site is {registered}{home_text}.", 45)
     return None
 
 
@@ -159,17 +263,30 @@ def analyze_url(raw) -> dict:
 
     kind, ip = _ip_kind(host)
     if kind == "ip":
-        extra = " It points to a private or local address." if (ip.is_private or ip.is_loopback) else ""
-        bad = "The address is an IP number, not a normal domain name." + extra
+        bad = "The address is an IP number, not a normal domain name."
+        ip_points = 35
     else:
-        bad = "The address is a number written in a disguised form, not a normal domain name."
-    checks.append(_check("Domain name (not an IP address)", kind is None, "The address uses a domain name.", bad, 35))
+        bad = (f"The address is an IP number written in a disguised form (browsers read it as {ip}), "
+               "not a normal domain name.")
+        ip_points = 45
+    checks.append(_check("Domain name (not an IP address)", kind is None, "The address uses a domain name.", bad, ip_points))
+
+    if kind is not None:
+        scope = _address_scope(ip)
+        local_reason = f"it is a {scope} address" if scope else None
+    else:
+        local_reason = _local_hostname_reason(host, registered)
+    checks.append(_check("Not a local or private address", local_reason is None,
+                         "The address does not point to a local or private network.",
+                         f"This address points to a local or private network ({local_reason}). A link sent to you "
+                         "should not lead there; real websites use public addresses.", 30))
 
     userinfo = p["userinfo"]
     if userinfo:
         points = 50 if "." in userinfo else 30
+        fake = " The text before the '@' looks like a website name, which is a common trick." if "." in userinfo else ""
         checks.append(_check("No hidden '@' trick", False, "", "Text before an '@' is ignored by browsers. The real site is after it: "
-                             f"{host}.", points))
+                             f"{host}.{fake}", points))
     else:
         checks.append(_check("No hidden '@' trick", True, "No username part in the address.", "", 0))
 
@@ -186,9 +303,9 @@ def analyze_url(raw) -> dict:
                          "Normal number of subdomains.",
                          f"{sub_count} subdomain levels. Attackers stack subdomains to hide the real domain.", 15))
 
-    brand_msg = _brand_problem(host, registered)
-    checks.append(_check("No brand impersonation", brand_msg is None,
-                         "No well-known brand name is misused.", brand_msg or "", 45))
+    brand = _brand_problem(host, registered) if kind is None else None
+    checks.append(_check("No brand impersonation", brand is None,
+                         "No well-known brand name is misused.", brand[0] if brand else "", brand[1] if brand else 0))
 
     host_words = sorted({w for w in KEYWORDS if w in host})
     checks.append(_check("No suspicious words in the domain", not host_words,

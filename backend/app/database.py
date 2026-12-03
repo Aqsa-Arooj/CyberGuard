@@ -1,5 +1,6 @@
 """SQLite setup. Only hashes, scores and history are stored. Never passwords or file contents."""
 
+import contextlib
 import sqlite3
 from pathlib import Path
 
@@ -79,14 +80,29 @@ def connect(path: str) -> sqlite3.Connection:
     return conn
 
 
+class DatabaseInitError(RuntimeError):
+    """The database file cannot be created or opened (message is safe to log and says how to fix it)."""
+
+
 def init_db(path: str) -> None:
-    if path != ":memory:":
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = connect(path)
+    """Create the parent folder and the tables. Raises DatabaseInitError with a clear hint on failure."""
+    hint = (
+        f"Cannot create or open the SQLite database at '{path}'. "
+        "Set DATABASE_PATH to a writable location. On Vercel only /tmp is writable "
+        "(DATABASE_PATH=/tmp/cyberguard.db), and it is temporary storage."
+    )
     try:
         if path != ":memory:":
-            conn.execute("PRAGMA journal_mode = WAL")
-        conn.executescript(SCHEMA)
-        conn.commit()
-    finally:
-        conn.close()
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        conn = connect(path)
+        try:
+            if path != ":memory:":
+                # some file systems cannot do WAL; the default journal works too
+                with contextlib.suppress(sqlite3.OperationalError):
+                    conn.execute("PRAGMA journal_mode = WAL")
+            conn.executescript(SCHEMA)
+            conn.commit()
+        finally:
+            conn.close()
+    except (OSError, sqlite3.OperationalError) as exc:
+        raise DatabaseInitError(f"{hint} Reason: {exc}") from exc
