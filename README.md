@@ -1,4 +1,6 @@
 # CyberGuard
+**Live demo (frontend):** https://cyber-guard-sand-two.vercel.app/
+**Backend API:
 
 A web-based defensive cybersecurity toolkit for students and beginners. It combines practical tools
 (URL safety, password strength, file integrity), a phishing awareness lab, beginner lessons, quizzes,
